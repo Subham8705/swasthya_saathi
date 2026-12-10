@@ -103,6 +103,12 @@ export interface ChatMessage {
   text: string;
   citations?: ProtocolRef[];
   timestamp: string;
+  escalated?: boolean;
+  refused?: boolean;
+  destination?: string;
+  smsDraft?: string;
+  latencyMs?: number;
+  mode?: string;
 }
 
 export interface EmergencyCategory {

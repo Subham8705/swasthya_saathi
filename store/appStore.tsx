@@ -5,6 +5,12 @@ import type { ChatMessage, Household, LangCode, Referral, Visit } from '@/types'
 import { households as seedHouseholds } from '@/data/households';
 import { initialReferrals } from '@/data/referrals';
 import { initialVisits } from '@/data/visits';
+import {
+  fetchDailyVisitsFromBackend,
+  fetchHouseholdsFromBackend,
+  flushQueuedReferrals,
+  syncReferralToBackend,
+} from '@/services/api';
 import { languageNames } from '@/data/i18n';
 
 interface AppStore {
@@ -64,6 +70,13 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       .finally(() => {
         hydratedRef.current = true;
         setLoaded(true);
+        // Hydrate from local backend if running (non-blocking, falls back to local seed)
+        fetchDailyVisitsFromBackend(25).then((backendVisits) => {
+          if (backendVisits?.length) setVisits(backendVisits);
+        });
+        fetchHouseholdsFromBackend(50).then((backendHouseholds) => {
+          if (backendHouseholds?.length) setHouseholds(backendHouseholds);
+        });
       });
   }, []);
 
@@ -78,11 +91,14 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const syncNow = () => {
     if (!isOnline) return;
     setIsSyncing(true);
-    setTimeout(() => {
+    flushQueuedReferrals().finally(() => {
+      setReferrals((prev) =>
+        prev.map((r) => (r.status === 'queued' ? { ...r, status: 'pending' } : r))
+      );
       setDirtyCount(0);
       setLastSyncTime(new Date());
       setIsSyncing(false);
-    }, 1200);
+    });
   };
 
   const value = useMemo<AppStore>(
@@ -119,6 +135,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       addReferral: (r) => {
         setReferrals((prev) => [r, ...prev]);
         setDirtyCount((c) => c + 1);
+        syncReferralToBackend(r);
       },
       completeReferral: (id) => {
         setReferrals((prev) =>

@@ -1,8 +1,8 @@
-import { MockBanner } from '@/components/ui';
-import { fallbackAnswer, mockQA, suggestedQuestions } from '@/data/protocols';
+import { suggestedQuestions } from '@/data/protocols';
+import { askProtocolAssistant } from '@/services/api';
 import { palette, radius, spacing, shadow } from '@/theme';
 import { useAppStore } from '@/store/appStore';
-import { Bot, BookOpen, Mic, Send, Sparkles, Trash2, User } from 'lucide-react-native';
+import { AlertTriangle, Bot, BookOpen, Mic, Send, ShieldAlert, Sparkles, Trash2, User } from 'lucide-react-native';
 import React, { useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -17,18 +17,13 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function AssistantScreen() {
-  const { chatMessages, addChatMessage, clearChat } = useAppStore();
+  const { chatMessages, addChatMessage, clearChat, language, isOnline } = useAppStore();
   const [input, setInput] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
 
-  const answerQuestion = (question: string) => {
-    const q = question.toLowerCase();
-    const match = mockQA.find((qa) => qa.keywords.some((k) => q.includes(k)));
-    return { answer: match?.answer ?? fallbackAnswer, citations: match?.citations ?? [] };
-  };
-
-  const send = (text: string) => {
+  const send = async (text: string) => {
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!trimmed || isLoading) return;
     setInput('');
     addChatMessage({
       id: `m-${Date.now()}-u`,
@@ -36,16 +31,25 @@ export default function AssistantScreen() {
       text: trimmed,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     });
-    setTimeout(() => {
-      const { answer, citations } = answerQuestion(trimmed);
+    setIsLoading(true);
+    try {
+      const res = await askProtocolAssistant(trimmed, language);
       addChatMessage({
         id: `m-${Date.now()}-a`,
         role: 'assistant',
-        text: answer,
-        citations,
+        text: res.answer,
+        citations: res.citations,
+        escalated: res.escalated,
+        refused: res.refused,
+        destination: res.destination ?? undefined,
+        smsDraft: res.smsDraft ?? undefined,
+        latencyMs: res.latencyMs,
+        mode: res.mode,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       });
-    }, 700);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -56,14 +60,14 @@ export default function AssistantScreen() {
         </View>
         <View style={{ flex: 1 }}>
           <Text style={styles.headerTitle}>Protocol Assistant</Text>
-          <Text style={styles.headerSubtitle}>MOCK DEMO — not verified medical guidance</Text>
+          <Text style={[styles.headerSubtitle, { color: palette.primary }]}>
+            {isOnline ? 'Offline-First Protocol RAG + Safety Rules' : 'On-Device Offline Mode Active'}
+          </Text>
         </View>
         <TouchableOpacity onPress={clearChat} style={styles.clearBtn} activeOpacity={0.8}>
           <Trash2 size={18} color={palette.textTertiary} strokeWidth={2} />
         </TouchableOpacity>
       </View>
-
-      <MockBanner label="MOCK DEMONSTRATION — answers are sample responses, not verified protocol guidance. Real protocol RAG coming in the full system." />
 
       <KeyboardAvoidingView
         style={{ flex: 1 }}
@@ -103,8 +107,37 @@ export default function AssistantScreen() {
                 <View style={styles.avatarBot}>
                   <Bot size={16} color="#FFFFFF" strokeWidth={2} />
                 </View>
-                <View style={styles.botBubble}>
+                <View
+                  style={[
+                    styles.botBubble,
+                    m.escalated && { borderColor: '#DC2626', borderWidth: 1.5, backgroundColor: '#FEF2F2' },
+                    m.refused && !m.escalated && { borderColor: '#D97706', borderWidth: 1.5, backgroundColor: '#FFFBEB' },
+                  ]}
+                >
+                  {m.escalated && (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                      <ShieldAlert size={15} color="#DC2626" strokeWidth={2.5} />
+                      <Text style={{ fontSize: 12, fontFamily: 'Inter-Bold', color: '#DC2626' }}>
+                        DANGER SIGN ESCALATION — {m.destination || 'REFER IMMEDIATELY'}
+                      </Text>
+                    </View>
+                  )}
+                  {m.refused && !m.escalated && (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                      <AlertTriangle size={15} color="#B45309" strokeWidth={2.5} />
+                      <Text style={{ fontSize: 12, fontFamily: 'Inter-Bold', color: '#B45309' }}>
+                        OUT OF SCOPE — DOCTOR CONSULTATION REQUIRED
+                      </Text>
+                    </View>
+                  )}
                   <Text style={styles.botText}>{m.text}</Text>
+                  {m.smsDraft && (
+                    <View style={{ marginTop: 8, padding: 8, borderRadius: 8, backgroundColor: '#FEE2E2' }}>
+                      <Text style={{ fontSize: 11, fontFamily: 'Inter-SemiBold', color: '#991B1B' }}>
+                        QUEUED SMS REFERRAL DRAFT: {m.smsDraft}
+                      </Text>
+                    </View>
+                  )}
                   {m.citations && m.citations.length > 0 && (
                     <View style={styles.citations}>
                       <View style={styles.citationsHeader}>
@@ -122,7 +155,10 @@ export default function AssistantScreen() {
                       ))}
                     </View>
                   )}
-                  <Text style={styles.timestamp}>{m.timestamp}</Text>
+                  <Text style={styles.timestamp}>
+                    {m.timestamp}
+                    {m.latencyMs !== undefined ? ` · ${m.latencyMs} ms (${m.mode ?? 'offline'})` : ''}
+                  </Text>
                 </View>
               </View>
             )
